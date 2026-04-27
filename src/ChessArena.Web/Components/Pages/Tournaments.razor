@@ -1,0 +1,72 @@
+@page "/tournaments"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+
+<PageTitle>Tournaments - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Tournaments</h2>
+    <span class="hint">Round-robin · Swiss · Knockout. Active tournaments preempt the random ladder loop.</span>
+    <a href="tournaments/new" class="btn primary" style="margin-left: auto;">+ New Tournament</a>
+</div>
+
+<div class="hist">
+    @if (_tournaments.Count == 0)
+    {
+        <p class="tag" style="padding: 16px;">No tournaments yet.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th>name</th>
+                    <th>format</th>
+                    <th>status</th>
+                    <th style="text-align: right;">bots</th>
+                    <th style="text-align: right;">progress</th>
+                    <th>created</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var t in _tournaments)
+                {
+                    var played = t.Pairings.Count(p => p.Result is not null || p.IsBye);
+                    <tr onclick="@($"window.location='tournaments/{t.Id}'")" style="cursor: pointer;">
+                        <td><a href="@($"tournaments/{t.Id}")" style="color: var(--fg);">@t.Name</a></td>
+                        <td><span class="pill">@t.Format</span></td>
+                        <td>
+                            @switch (t.Status)
+                            {
+                                case TournamentStatus.Pending: <span class="pill">pending</span> break;
+                                case TournamentStatus.Running: <span class="pill cyan">running</span> break;
+                                case TournamentStatus.Completed: <span class="pill" style="color: var(--green);">complete</span> break;
+                                case TournamentStatus.Cancelled: <span class="pill red">cancelled</span> break;
+                            }
+                        </td>
+                        <td class="num" style="text-align: right;">@t.BotIds.Count</td>
+                        <td class="num" style="text-align: right; color: var(--fg-2);">@played / @t.Pairings.Count</td>
+                        <td class="num" style="color: var(--fg-2);">@Ago(t.CreatedAt)</td>
+                        <td><a href="@($"tournaments/{t.Id}")" style="color: var(--cyan);">view ▸</a></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<Tournament> _tournaments = Array.Empty<Tournament>();
+    protected override void OnInitialized() => _tournaments = Store.GetTournaments();
+
+    private static string Ago(DateTime t)
+    {
+        var d = DateTime.UtcNow - t;
+        if (d.TotalMinutes < 1) return $"{(int)d.TotalSeconds}s";
+        if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes}m";
+        if (d.TotalHours < 24) return $"{(int)d.TotalHours}h";
+        return $"{(int)d.TotalDays}d";
+    }
+}

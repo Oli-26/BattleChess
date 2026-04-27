@@ -1,0 +1,86 @@
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="nav-label">Arena</div>
+<NavLink class="nav-item" href="matchups" Match="NavLinkMatch.All">
+    Score Matrix <span class="kbd">M</span>
+</NavLink>
+<NavLink class="nav-item" href="leaderboard" Match="NavLinkMatch.All">
+    Ladder <span class="kbd">L</span>
+</NavLink>
+<NavLink class="nav-item" href="matches/live" Match="NavLinkMatch.All">
+    Live <span class="kbd">V</span>
+</NavLink>
+<NavLink class="nav-item" href="matches" Match="NavLinkMatch.All">
+    Match History <span class="kbd">H</span>
+</NavLink>
+<NavLink class="nav-item" href="matches/new" Match="NavLinkMatch.All">
+    New Match <span class="kbd">N</span>
+</NavLink>
+<NavLink class="nav-item" href="tournaments" Match="NavLinkMatch.All">
+    Tournaments <span class="kbd">T</span>
+</NavLink>
+
+<div class="nav-sep"></div>
+<div class="nav-label">Spotlight · Top 5</div>
+@foreach (var (bot, idx) in _top5.Select((b, i) => (b, i)))
+{
+    <NavLink class="nav-item" href="@($"bots/{bot.Id}")" Match="NavLinkMatch.All">
+        <span style="color: var(--fg-3); min-width: 18px;">#@(idx + 1)</span>
+        <span>@bot.Name</span>
+        <span class="num" style="margin-left: auto; color: var(--fg-2); font-size: 10px;">@bot.Elo</span>
+    </NavLink>
+}
+
+<div class="nav-sep"></div>
+<div class="nav-label">Now Playing</div>
+@if (_currentMatch is null)
+{
+    <div class="nav-item" style="color: var(--fg-3); cursor: default;">
+        <span>idle</span>
+    </div>
+}
+else
+{
+    <NavLink class="nav-item" href="@($"matches/{_currentMatch.Id}/live")">
+        <span class="dot" style="background: var(--red); box-shadow: 0 0 6px var(--red);
+                                  width: 6px; height: 6px; border-radius: 50%;
+                                  animation: pulse 1.8s ease-in-out infinite; flex-shrink: 0;"></span>
+        <span style="font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            @_currentMatch.WhiteBotName · @_currentMatch.BlackBotName
+        </span>
+    </NavLink>
+}
+
+<div class="nav-sep"></div>
+<div class="nav-label">Arena Admin</div>
+<NavLink class="nav-item" href="bots" Match="NavLinkMatch.All">All Bots</NavLink>
+<NavLink class="nav-item" href="bots/submit" Match="NavLinkMatch.All">Submit Bot</NavLink>
+<NavLink class="nav-item" href="settings" Match="NavLinkMatch.All">Settings</NavLink>
+
+@code {
+    private IReadOnlyList<Bot> _top5 = Array.Empty<Bot>();
+    private Match? _currentMatch;
+    private System.Threading.Timer? _poller;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        _poller = new System.Threading.Timer(_ =>
+        {
+            Refresh();
+            InvokeAsync(StateHasChanged);
+        }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    private void Refresh()
+    {
+        _top5 = Store.GetLeaderboard().Take(5).ToList();
+        _currentMatch = Store.GetMatches().FirstOrDefault(m => m.FinishedAt is null);
+    }
+
+    public void Dispose() => _poller?.Dispose();
+}

@@ -1,0 +1,150 @@
+@page "/bots/submit"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.WebUtilities
+@inject IArenaStore Store
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>Submit Bot - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>@(_parent is null ? "Submit Bot" : $"Submit v{_parent.Version + 1} of {_parent.Name}")</h2>
+    <span class="hint">@(_parent is null ? "Bots speak UCI via stdin/stdout." : "New version inherits Elo. Old version's match history is preserved.")</span>
+</div>
+
+<div style="padding: 24px; max-width: 720px;">
+    <EditForm Model="_model" OnValidSubmit="HandleSubmit" FormName="submit-bot"
+              style="display: flex; flex-direction: column; gap: 16px;">
+        <DataAnnotationsValidator />
+        <ValidationSummary style="color: var(--red); font-family: var(--mono); font-size: 11px;" />
+
+        <div class="field">
+            <label>name</label>
+            <InputText class="cfg" @bind-Value="_model.Name" />
+        </div>
+
+        <div class="field">
+            <label>owner / handle</label>
+            <InputText class="cfg" @bind-Value="_model.Owner" />
+        </div>
+
+        <div class="field">
+            <label>description</label>
+            <InputTextArea class="cfg" rows="3" @bind-Value="_model.Description" />
+        </div>
+
+        <div class="field">
+            <label>execution mode</label>
+            <InputRadioGroup @bind-Value="_model.Mode">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <label class="slot" style="cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+                                               padding: 14px; background: var(--bg-2); border: 1px solid;
+                                               border-color: @(_model.Mode == SubmissionMode.ServerHosted ? "var(--cyan)" : "var(--line)");
+                                               border-radius: var(--r-sm);">
+                        <InputRadio Value="SubmissionMode.ServerHosted" style="display: none;" />
+                        <span style="font-family: var(--mono); font-size: 12px; color: var(--fg);">Server-hosted</span>
+                        <span class="tag">Upload Docker image, we sandbox it.</span>
+                    </label>
+                    <label class="slot" style="cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+                                               padding: 14px; background: var(--bg-2); border: 1px solid;
+                                               border-color: @(_model.Mode == SubmissionMode.TeeLocal ? "var(--cyan)" : "var(--line)");
+                                               border-radius: var(--r-sm);">
+                        <InputRadio Value="SubmissionMode.TeeLocal" style="display: none;" />
+                        <span style="font-family: var(--mono); font-size: 12px; color: var(--fg);">TEE local</span>
+                        <span class="tag">Run on your hardware, submit attestation.</span>
+                    </label>
+                </div>
+            </InputRadioGroup>
+        </div>
+
+        @if (_model.Mode == SubmissionMode.ServerHosted)
+        {
+            <div class="field">
+                <label>docker image reference</label>
+                <InputText class="cfg" @bind-Value="_model.DockerImage"
+                           placeholder="registry.example.com/your/bot:tag" />
+                <span class="tag">limits · 1 cpu · 512 mib · no net · 60 s wall</span>
+            </div>
+        }
+        else
+        {
+            <div class="field">
+                <label>tee vendor</label>
+                <InputSelect class="cfg" @bind-Value="_model.TeeVendor">
+                    <option value="">— choose —</option>
+                    <option value="AMD-SEV-SNP">AMD SEV-SNP</option>
+                    <option value="Intel-TDX">Intel TDX</option>
+                    <option value="AWS-Nitro">AWS Nitro Enclaves</option>
+                </InputSelect>
+            </div>
+            <div class="field">
+                <label>attestation public key (PEM)</label>
+                <InputTextArea class="cfg" rows="5" @bind-Value="_model.AttestationPublicKey"
+                               placeholder="-----BEGIN PUBLIC KEY-----..." />
+            </div>
+        }
+
+        <div style="display: flex; gap: 8px; justify-content: flex-end;">
+            <a class="btn ghost" href="bots">Cancel</a>
+            <button type="submit" class="btn primary">Submit</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private SubmitModel _model = new();
+    private Bot? _parent;
+
+    protected override void OnInitialized()
+    {
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        if (QueryHelpers.ParseQuery(uri.Query).TryGetValue("parent", out var pid)
+            && Guid.TryParse(pid, out var parentId))
+        {
+            _parent = Store.GetBot(parentId);
+            if (_parent is not null)
+            {
+                _model.Name = _parent.Name;
+                _model.Owner = _parent.Owner;
+                _model.Description = _parent.Description;
+                _model.Mode = _parent.Mode;
+                _model.DockerImage = _parent.DockerImage;
+                _model.TeeVendor = _parent.TeeVendor;
+                _model.AttestationPublicKey = _parent.AttestationPublicKey;
+            }
+        }
+    }
+
+    private void HandleSubmit()
+    {
+        var bot = new Bot
+        {
+            Name = _model.Name,
+            Owner = _model.Owner,
+            Description = _model.Description ?? "",
+            Mode = _model.Mode,
+            DockerImage = _model.Mode == SubmissionMode.ServerHosted ? _model.DockerImage : null,
+            TeeVendor = _model.Mode == SubmissionMode.TeeLocal ? _model.TeeVendor : null,
+            AttestationPublicKey = _model.Mode == SubmissionMode.TeeLocal ? _model.AttestationPublicKey : null,
+            StrategyKey = _parent?.StrategyKey, // demo bots — preserve so the new version still runs
+            Version = (_parent?.Version ?? 0) + 1,
+            ParentBotId = _parent?.Id,
+            Elo = _parent?.Elo ?? 1200,
+        };
+        Store.AddBot(bot);
+        Nav.NavigateTo($"bots/{bot.Id}");
+    }
+
+    private class SubmitModel
+    {
+        [Required, StringLength(40, MinimumLength = 2)] public string Name { get; set; } = "";
+        [Required, StringLength(40, MinimumLength = 2)] public string Owner { get; set; } = "";
+        public string? Description { get; set; }
+        public SubmissionMode Mode { get; set; } = SubmissionMode.ServerHosted;
+        public string? DockerImage { get; set; }
+        public string? TeeVendor { get; set; }
+        public string? AttestationPublicKey { get; set; }
+    }
+}

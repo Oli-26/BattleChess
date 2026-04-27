@@ -1,0 +1,177 @@
+@page "/tournaments/{Id:guid}"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+@inject ITournamentService Tournaments
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+@implements IDisposable
+
+<PageTitle>@(_t?.Name ?? "Tournament") - Arena</PageTitle>
+
+@if (_t is null)
+{
+    <div style="padding: 24px;">
+        <p class="tag">Tournament not found.</p>
+        <a class="btn ghost" href="tournaments">← back</a>
+    </div>
+}
+else
+{
+    <div class="matrix-head">
+        <h2>@_t.Name</h2>
+        <span class="hint">@_t.Format · @_t.BotIds.Count bots · @_t.MoveTimeMs ms/move</span>
+        <a href="tournaments" class="btn ghost" style="margin-left: auto;">← all</a>
+        @if (_t.Status is TournamentStatus.Pending or TournamentStatus.Running)
+        {
+            <button class="btn ghost" @onclick="Cancel">Cancel</button>
+        }
+    </div>
+
+    <div style="padding: 16px 24px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;">
+        <div class="cell-preview"><div class="pair">status</div><div class="score" style="font-size: 16px;">@_t.Status</div></div>
+        <div class="cell-preview"><div class="pair">progress</div><div class="score" style="font-size: 16px;">@_played / @_t.Pairings.Count</div></div>
+        <div class="cell-preview"><div class="pair">rounds</div><div class="score" style="font-size: 16px;">@_t.RoundsCompleted / @_t.TotalRounds</div></div>
+        <div class="cell-preview"><div class="pair">started</div><div class="score" style="font-size: 14px;">@(_t.StartedAt is null ? "—" : _t.StartedAt.Value.ToString("MMM d HH:mm"))</div></div>
+    </div>
+
+    @* Standings *@
+    <div style="padding: 0 24px;">
+        <div style="font-family: var(--mono); font-size: 10px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase; margin: 16px 0 8px;">standings</div>
+        <table class="ladder">
+            <thead><tr><th>#</th><th>bot</th><th style="text-align: right;">pts</th><th>w · d · l</th><th style="text-align: right;">games</th></tr></thead>
+            <tbody>
+            @{ var rank = 1; }
+            @foreach (var s in _standings)
+            {
+                <tr>
+                    <td class="rank">#@rank</td>
+                    <td><a href="@($"bots/{s.Bot.Id}")" style="color: var(--fg);">@s.Bot.Name</a></td>
+                    <td class="num" style="text-align: right;">@s.Points.ToString("0.#")</td>
+                    <td class="wdl"><span class="w">@s.Wins</span> · <span class="d">@s.Draws</span> · <span class="l">@s.Losses</span></td>
+                    <td class="num" style="text-align: right; color: var(--fg-2);">@(s.Wins + s.Draws + s.Losses)</td>
+                </tr>
+                rank++;
+            }
+            </tbody>
+        </table>
+    </div>
+
+    @* Schedule *@
+    <div style="padding: 0 24px 24px;">
+        <div style="font-family: var(--mono); font-size: 10px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase; margin: 16px 0 8px;">schedule</div>
+        @foreach (var roundGroup in _t.Pairings.GroupBy(p => p.Round).OrderBy(g => g.Key))
+        {
+            <div style="margin-bottom: 16px;">
+                <div style="font-family: var(--mono); font-size: 11px; color: var(--fg-2); margin-bottom: 4px;">round @(roundGroup.Key + 1)</div>
+                <table>
+                    <tbody>
+                        @foreach (var p in roundGroup)
+                        {
+                            <tr>
+                                <td>@(NameOf(p.WhiteBotId))</td>
+                                <td style="color: var(--fg-3);">vs</td>
+                                <td>@(p.IsBye ? "(bye)" : NameOf(p.BlackBotId))</td>
+                                <td style="text-align: right;">
+                                    @if (p.IsBye) { <span class="pill">bye</span> }
+                                    else if (p.Result is MatchResult r)
+                                    {
+                                        <span class="res @(r == MatchResult.WhiteWin ? "w" : r == MatchResult.BlackWin ? "b" : "d")">
+                                            @ResultLabel(r)
+                                        </span>
+                                    }
+                                    else if (p.MatchId is not null)
+                                    {
+                                        <span class="pill cyan">in flight</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pill">queued</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (p.MatchId is Guid mid)
+                                    {
+                                        <a href="@($"matches/{mid}/{(p.Result is null ? "live" : "replay")}")" style="color: var(--cyan);">view</a>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Tournament? _t;
+    private int _played;
+    private List<Standing> _standings = new();
+    private System.Threading.Timer? _poller;
+
+    private record Standing(Bot Bot, double Points, int Wins, int Draws, int Losses);
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        _poller = new System.Threading.Timer(_ => { Refresh(); InvokeAsync(StateHasChanged); }, null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
+    }
+
+    private void Refresh()
+    {
+        _t = Store.GetTournament(Id);
+        if (_t is null) return;
+        _played = _t.Pairings.Count(p => p.Result is not null || p.IsBye);
+        _standings = ComputeStandings(_t);
+    }
+
+    private List<Standing> ComputeStandings(Tournament t)
+    {
+        var wins = new Dictionary<Guid, int>();
+        var draws = new Dictionary<Guid, int>();
+        var losses = new Dictionary<Guid, int>();
+        var pts = new Dictionary<Guid, double>();
+        foreach (var id in t.BotIds) { wins[id] = 0; draws[id] = 0; losses[id] = 0; pts[id] = 0; }
+
+        foreach (var p in t.Pairings)
+        {
+            if (p.IsBye) { wins[p.WhiteBotId]++; pts[p.WhiteBotId] += 1; continue; }
+            if (p.Result is null) continue;
+            switch (p.Result)
+            {
+                case MatchResult.WhiteWin: wins[p.WhiteBotId]++; losses[p.BlackBotId]++; pts[p.WhiteBotId] += 1; break;
+                case MatchResult.BlackWin: wins[p.BlackBotId]++; losses[p.WhiteBotId]++; pts[p.BlackBotId] += 1; break;
+                case MatchResult.Draw: draws[p.WhiteBotId]++; draws[p.BlackBotId]++; pts[p.WhiteBotId] += 0.5; pts[p.BlackBotId] += 0.5; break;
+            }
+        }
+
+        return t.BotIds
+            .Select(id => Store.GetBot(id))
+            .Where(b => b is not null).Cast<Bot>()
+            .Select(b => new Standing(b, pts[b.Id], wins[b.Id], draws[b.Id], losses[b.Id]))
+            .OrderByDescending(s => s.Points)
+            .ThenByDescending(s => s.Bot.Elo)
+            .ToList();
+    }
+
+    private string NameOf(Guid id) => Store.GetBot(id)?.Name ?? "?";
+
+    private static string ResultLabel(MatchResult r) => r switch
+    {
+        MatchResult.WhiteWin => "1-0",
+        MatchResult.BlackWin => "0-1",
+        MatchResult.Draw => "½-½",
+        _ => "*",
+    };
+
+    private void Cancel()
+    {
+        Tournaments.Cancel(Id);
+        Refresh();
+    }
+
+    public void Dispose() => _poller?.Dispose();
+}

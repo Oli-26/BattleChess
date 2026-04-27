@@ -1,0 +1,69 @@
+@page "/bots"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+
+<PageTitle>Bots - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Bots</h2>
+    <span class="hint">All entrants in the arena.</span>
+    <a href="bots/submit" class="btn primary" style="margin-left: auto;">+ Submit Bot</a>
+</div>
+
+<div class="ladder-wrap">
+    <table class="ladder">
+        <thead>
+            <tr>
+                <th>bot</th>
+                <th>owner</th>
+                <th>mode</th>
+                <th>strategy</th>
+                <th style="text-align: right;">elo</th>
+                <th>w · d · l</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var b in _bots)
+            {
+                <tr onclick="@($"window.location='bots/{b.Id}'")" style="cursor: pointer;">
+                    <td>
+                        <div class="name">
+                            <a href="@($"bots/{b.Id}")" style="color: var(--fg);">@b.Name</a>
+                            @if (b.Version > 1 || b.ParentBotId is not null)
+                            {
+                                <span class="pill" style="margin-left: 6px; font-size: 9px;">v@(b.Version)</span>
+                            }
+                        </div>
+                        <div class="author" title="@b.Description">
+                            @(b.Description.Length > 60 ? b.Description.Substring(0, 60) + "…" : b.Description)
+                        </div>
+                    </td>
+                    <td>@@@b.Owner</td>
+                    <td>
+                        @if (b.Mode == SubmissionMode.ServerHosted)
+                        {
+                            <span class="pill">server</span>
+                        }
+                        else
+                        {
+                            <span class="pill amber">tee · @b.TeeVendor</span>
+                        }
+                    </td>
+                    <td class="tag">@(b.StrategyKey ?? b.DockerImage ?? "—")</td>
+                    <td class="elo" style="text-align: right;">@b.Elo</td>
+                    <td class="wdl">
+                        <span class="w">@b.Wins</span> ·
+                        <span class="d">@b.Draws</span> ·
+                        <span class="l">@b.Losses</span>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private IReadOnlyList<Bot> _bots = Array.Empty<Bot>();
+    protected override void OnInitialized() => _bots = Store.GetBots();
+}

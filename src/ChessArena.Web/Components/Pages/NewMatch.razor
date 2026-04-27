@@ -1,0 +1,130 @@
+@page "/matches/new"
+@using ChessArena.Core.Arena
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@using System.ComponentModel.DataAnnotations
+@inject IArenaStore Store
+@inject IMatchQueue Queue
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>New Match - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>New Match</h2>
+    <span class="hint">Queued matches jump the ladder loop and run next.</span>
+    <span class="pill cyan" style="margin-left: auto;">queue · @Queue.Count</span>
+</div>
+
+<div style="padding: 24px; max-width: 720px;">
+    @if (_bots.Count < 2)
+    {
+        <p class="tag">Need at least two bots. Submit one first.</p>
+    }
+    else
+    {
+        <EditForm Model="_model" OnValidSubmit="HandleSubmit" FormName="new-match"
+                  style="display: flex; flex-direction: column; gap: 18px;">
+            <DataAnnotationsValidator />
+
+            <div class="field">
+                <label>Participants</label>
+                <div class="pickpair">
+                    <div class="slot" style="cursor: default;">
+                        <div class="lbl">white</div>
+                        <select class="cfg" @bind="_model.WhiteBotId"
+                                style="background: transparent; border: none; color: var(--fg); padding: 0; font-size: 14px;">
+                            <option value="">— choose —</option>
+                            @foreach (var b in _bots)
+                            {
+                                <option value="@b.Id">@b.Name (@b.Elo)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="vs">VS</div>
+                    <div class="slot" style="cursor: default;">
+                        <div class="lbl">black</div>
+                        <select class="cfg" @bind="_model.BlackBotId"
+                                style="background: transparent; border: none; color: var(--fg); padding: 0; font-size: 14px;">
+                            <option value="">— choose —</option>
+                            @foreach (var b in _bots)
+                            {
+                                <option value="@b.Id">@b.Name (@b.Elo)</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Play speed</label>
+                <select class="cfg" @bind="_model.MoveTimeMs">
+                    <option value="50">Bullet · 50 ms/move</option>
+                    <option value="200">Blitz · 200 ms/move</option>
+                    <option value="500">Rapid · 500 ms/move</option>
+                    <option value="1500">Classical · 1500 ms/move</option>
+                    <option value="5000">Deep · 5000 ms/move</option>
+                </select>
+            </div>
+
+            @if (_error is not null)
+            {
+                <div class="pill red" style="height: auto; padding: 8px 10px;">@_error</div>
+            }
+
+            <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                <a class="btn ghost" href="matches">Cancel</a>
+                <button type="submit" class="btn primary">Queue Match →</button>
+            </div>
+        </EditForm>
+    }
+</div>
+
+@code {
+    private FormModel _model = new();
+    private IReadOnlyList<Bot> _bots = Array.Empty<Bot>();
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        _bots = Store.GetBots();
+    }
+
+    private async Task HandleSubmit()
+    {
+        _error = null;
+        if (!Guid.TryParse(_model.WhiteBotId, out var wid) ||
+            !Guid.TryParse(_model.BlackBotId, out var bid))
+        {
+            _error = "Pick a bot for both colours.";
+            return;
+        }
+        if (wid == bid)
+        {
+            _error = "A bot can't play itself.";
+            return;
+        }
+        var white = Store.GetBot(wid);
+        var black = Store.GetBot(bid);
+        if (white is null || black is null) { _error = "Selected bot missing."; return; }
+
+        var match = new Match
+        {
+            WhiteBotId = wid, BlackBotId = bid,
+            WhiteBotName = white.Name, BlackBotName = black.Name,
+            Mode = white.Mode,
+            MoveTimeMs = _model.MoveTimeMs,
+            IsCustom = true,
+        };
+        Store.AddMatch(match);
+        await Queue.EnqueueAsync(new MatchRequest(match.Id));
+        Nav.NavigateTo($"matches/{match.Id}/live");
+    }
+
+    private class FormModel
+    {
+        [Required] public string? WhiteBotId { get; set; }
+        [Required] public string? BlackBotId { get; set; }
+        [Range(10, 30000)] public int MoveTimeMs { get; set; } = 500;
+    }
+}

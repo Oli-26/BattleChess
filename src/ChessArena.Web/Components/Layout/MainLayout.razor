@@ -1,0 +1,122 @@
+@inherits LayoutComponentBase
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@using ChessArena.Core.Arena
+@inject IArenaStore Store
+@inject IMatchQueue Queue
+@inject NavigationManager Nav
+
+<div class="app">
+    <div class="brand">
+        <div class="mark"></div>
+        <h1>Arena · Chess</h1>
+        <span class="dot" title="ladder online"></span>
+    </div>
+
+    <div class="topbar">
+        <div class="crumb">
+            @foreach (var (crumb, i) in _crumbs.Select((c, i) => (c, i)))
+            {
+                if (i > 0)
+                {
+                    <span style="color: var(--fg-3); margin: 0 6px;">/</span>
+                }
+                if (i == _crumbs.Count - 1)
+                {
+                    <b>@crumb</b>
+                }
+                else
+                {
+                    @crumb
+                }
+            }
+        </div>
+        <div class="stat-row">
+            <div class="stat">
+                <div class="stat-lbl">bots</div>
+                <div class="stat-val">@_botCount</div>
+            </div>
+            <div class="stat">
+                <div class="stat-lbl">matches 24h</div>
+                <div class="stat-val">@_matches24h</div>
+            </div>
+            <div class="stat">
+                <div class="stat-lbl">queue</div>
+                <div class="stat-val @(Queue.Count > 0 ? "green" : "")">@Queue.Count</div>
+            </div>
+            <div class="stat">
+                <div class="stat-lbl">top elo</div>
+                <div class="stat-val">@_topElo</div>
+            </div>
+        </div>
+        <a href="matches/new" class="btn primary" title="N">+ New Match</a>
+    </div>
+
+    <div class="nav">
+        <NavMenu />
+    </div>
+
+    <main class="main">
+        @Body
+    </main>
+
+    <div class="foot">
+        <span class="tick">●</span>
+        <span>@DateTime.UtcNow.ToString("HH:mm:ss")Z</span>
+        <span>srv / p50 —</span>
+        <span class="ticker">
+            @foreach (var b in _topTicker)
+            {
+                <span class="itm">
+                    <span class="bn">@b.Name</span>
+                    <span class="num">@b.Elo</span>
+                </span>
+            }
+        </span>
+    </div>
+</div>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>
+
+@code {
+    private List<string> _crumbs = new() { "ChessArena" };
+    private int _botCount;
+    private int _matches24h;
+    private int _topElo;
+    private IReadOnlyList<Bot> _topTicker = Array.Empty<Bot>();
+
+    protected override void OnInitialized()
+    {
+        Nav.LocationChanged += (_, __) => { Refresh(); InvokeAsync(StateHasChanged); };
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        var board = Store.GetLeaderboard();
+        _botCount = board.Count;
+        _topElo = board.FirstOrDefault()?.Elo ?? 0;
+        _topTicker = board.Take(10).ToList();
+
+        var cutoff = DateTime.UtcNow.AddHours(-24);
+        _matches24h = Store.GetMatches().Count(m => m.StartedAt >= cutoff);
+
+        _crumbs = BuildCrumbs(Nav.ToBaseRelativePath(Nav.Uri));
+    }
+
+    private static List<string> BuildCrumbs(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path == "/") return new() { "Arena", "Ladder" };
+        var segs = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var crumbs = new List<string> { "Arena" };
+        foreach (var s in segs)
+        {
+            crumbs.Add(s.Length > 12 ? s.Substring(0, 8) + "…" : s);
+        }
+        return crumbs;
+    }
+}

@@ -1,0 +1,95 @@
+@page "/tournaments/new"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+@inject ITournamentService Tournaments
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>New Tournament - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>New Tournament</h2>
+    <span class="hint">Picks bots, picks format, schedules pairings. Runs in the background as the ladder loop dispatches them.</span>
+</div>
+
+<div style="padding: 24px; max-width: 720px;">
+    <div class="field">
+        <label>name</label>
+        <input class="cfg" @bind="_name" />
+    </div>
+
+    <div class="field">
+        <label>format</label>
+        <select class="cfg" @bind="_format">
+            <option value="@TournamentFormat.RoundRobin">Round-robin (every pair, both colours)</option>
+            <option value="@TournamentFormat.Swiss">Swiss (pair similar scores)</option>
+            <option value="@TournamentFormat.Knockout">Knockout (single elimination, seeded by Elo)</option>
+        </select>
+    </div>
+
+    <div class="field">
+        <label>move time</label>
+        <select class="cfg" @bind="_moveTimeMs">
+            <option value="50">Bullet · 50 ms</option>
+            <option value="200">Blitz · 200 ms</option>
+            <option value="500">Rapid · 500 ms</option>
+            <option value="1500">Classical · 1500 ms</option>
+        </select>
+    </div>
+
+    <div class="field">
+        <label>entrants (@_selected.Count selected)</label>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; max-height: 320px; overflow: auto; padding: 8px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-sm);">
+            @foreach (var b in _bots)
+            {
+                var isSel = _selected.Contains(b.Id);
+                var capturedId = b.Id;
+                <label style="display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; cursor: pointer; padding: 4px;">
+                    <input type="checkbox" checked="@isSel" @onchange="e => Toggle(capturedId, (bool)(e.Value ?? false))" />
+                    <span>@b.Name</span>
+                    <span style="margin-left: auto; color: var(--fg-3);">@b.Elo</span>
+                </label>
+            }
+        </div>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="pill red" style="height: auto; padding: 8px 10px; margin-top: 12px;">@_error</div>
+    }
+
+    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px;">
+        <a class="btn ghost" href="tournaments">Cancel</a>
+        <button class="btn primary" @onclick="Create">Create Tournament →</button>
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<Bot> _bots = Array.Empty<Bot>();
+    private HashSet<Guid> _selected = new();
+    private string _name = $"Spring {DateTime.UtcNow:yyyy} Round Robin";
+    private TournamentFormat _format = TournamentFormat.RoundRobin;
+    private int _moveTimeMs = 500;
+    private string? _error;
+
+    protected override void OnInitialized() => _bots = Store.GetLeaderboard();
+
+    private void Toggle(Guid id, bool on)
+    {
+        if (on) _selected.Add(id); else _selected.Remove(id);
+    }
+
+    private void Create()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_name)) { _error = "Name required."; return; }
+        if (_selected.Count < 2) { _error = "Pick at least 2 bots."; return; }
+        try
+        {
+            var t = Tournaments.Create(_name, _format, _selected.ToList(), _moveTimeMs);
+            Nav.NavigateTo($"tournaments/{t.Id}");
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+}

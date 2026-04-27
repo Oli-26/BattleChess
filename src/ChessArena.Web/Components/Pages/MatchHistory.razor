@@ -1,0 +1,121 @@
+@page "/matches"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+
+<PageTitle>History - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Match History</h2>
+    <span class="hint">Every completed game — click to watch live or replay.</span>
+    <div class="seg" style="margin-left: auto;">
+        <button class="@(_filter == "all" ? "on" : "")" @onclick='() => _filter = "all"'>all</button>
+        <button class="@(_filter == "decisive" ? "on" : "")" @onclick='() => _filter = "decisive"'>decisive</button>
+        <button class="@(_filter == "draws" ? "on" : "")" @onclick='() => _filter = "draws"'>draws</button>
+    </div>
+</div>
+
+<div class="hist">
+    @if (!_visible.Any())
+    {
+        <p class="tag" style="padding: 16px;">No matches yet.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th>when</th>
+                    <th>white</th>
+                    <th>result</th>
+                    <th>black</th>
+                    <th>reason</th>
+                    <th style="text-align: right;">moves</th>
+                    <th>speed</th>
+                    <th>kind</th>
+                    <th>w / b compute</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var m in _visible)
+                {
+                    <tr onclick="@($"window.location='matches/{m.Id}/{(m.Result == MatchResult.Pending ? "live" : "replay")}'")">
+                        <td class="num" style="color: var(--fg-2);">@Ago(m.StartedAt)</td>
+                        <td>@m.WhiteBotName</td>
+                        <td>
+                            @switch (m.Result)
+                            {
+                                case MatchResult.WhiteWin:
+                                    <span class="res w">1-0</span>
+                                    break;
+                                case MatchResult.BlackWin:
+                                    <span class="res b">0-1</span>
+                                    break;
+                                case MatchResult.Draw:
+                                    <span class="res d">½-½</span>
+                                    break;
+                                default:
+                                    <span class="res d">*</span>
+                                    break;
+                            }
+                        </td>
+                        <td>@m.BlackBotName</td>
+                        <td style="color: var(--fg-2);">@m.TerminationReason</td>
+                        <td class="num" style="text-align: right; color: var(--fg-2);">@m.Moves.Count</td>
+                        <td class="num" style="color: var(--fg-2);">@m.MoveTimeMs ms</td>
+                        <td>
+                            @if (m.IsCustom)
+                            {
+                                <span class="pill cyan">custom</span>
+                            }
+                            else
+                            {
+                                <span class="pill">ladder</span>
+                            }
+                        </td>
+                        <td class="num" style="color: var(--fg-3); font-size: 10px;">
+                            @m.WhiteThinkMs/@m.BlackThinkMs ms
+                        </td>
+                        <td style="white-space: nowrap;">
+                            @if (m.Result == MatchResult.Pending)
+                            {
+                                <a href="@($"matches/{m.Id}/live")" style="color: var(--cyan);">watch ▸</a>
+                            }
+                            else
+                            {
+                                <a href="@($"matches/{m.Id}/replay")" style="color: var(--cyan);">replay ▸</a>
+                                <a href="@($"matches/{m.Id}.pgn")" style="color: var(--fg-3); margin-left: 8px;" title="download PGN">pgn</a>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<Match> _all = Array.Empty<Match>();
+    private string _filter = "all";
+    private IEnumerable<Match> _visible => _filter switch
+    {
+        "decisive" => _all.Where(m => m.Result is MatchResult.WhiteWin or MatchResult.BlackWin),
+        "draws"    => _all.Where(m => m.Result == MatchResult.Draw),
+        _          => _all,
+    };
+
+    protected override void OnInitialized()
+    {
+        _all = Store.GetMatches();
+    }
+
+    private static string Ago(DateTime t)
+    {
+        var d = DateTime.UtcNow - t;
+        if (d.TotalMinutes < 1) return $"{(int)d.TotalSeconds}s";
+        if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes}m";
+        if (d.TotalHours < 24) return $"{(int)d.TotalHours}h";
+        return $"{(int)d.TotalDays}d";
+    }
+}

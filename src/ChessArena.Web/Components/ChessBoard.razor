@@ -1,0 +1,81 @@
+@* FEN-driven 8x8 board using the design system's .board / .sq / .piece classes. *@
+
+<div class="board @(_theme)">
+    @for (var rank = 0; rank < 8; rank++)
+    {
+        for (var file = 0; file < 8; file++)
+        {
+            var square = RankFileToSquare(rank, file);
+            var isDark = (rank + file) % 2 == 1;
+            var highlighted = _highlight.Contains(square);
+            var piece = _squares[rank, file];
+            <div class="sq @(isDark ? "d" : "l") @(highlighted ? "hi" : "")">
+                @if (rank == 7)
+                {
+                    <span class="coord f">@((char)('a' + file))</span>
+                }
+                @if (file == 0)
+                {
+                    <span class="coord r">@(8 - rank)</span>
+                }
+                @if (piece != '\0')
+                {
+                    <span class="piece @(char.IsUpper(piece) ? "w" : "b")">@GlyphFor(piece)</span>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string Fen { get; set; } = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    [Parameter] public string? LastMoveUci { get; set; }
+    [Parameter] public string Theme { get; set; } = "classic"; // classic | mono | neon
+
+    private char[,] _squares = new char[8, 8];
+    private HashSet<string> _highlight = new();
+    private string _theme = "classic";
+
+    protected override void OnParametersSet()
+    {
+        _squares = ParseFen(Fen);
+        _highlight = ParseMoveHighlight(LastMoveUci);
+        _theme = Theme;
+    }
+
+    private static char[,] ParseFen(string fen)
+    {
+        var board = new char[8, 8];
+        var placement = fen.Split(' ')[0];
+        var rows = placement.Split('/');
+        for (var r = 0; r < 8 && r < rows.Length; r++)
+        {
+            var file = 0;
+            foreach (var ch in rows[r])
+            {
+                if (char.IsDigit(ch)) file += ch - '0';
+                else if (file < 8) { board[r, file] = ch; file++; }
+            }
+        }
+        return board;
+    }
+
+    private static HashSet<string> ParseMoveHighlight(string? uci)
+    {
+        var set = new HashSet<string>();
+        if (string.IsNullOrWhiteSpace(uci) || uci.Length < 4) return set;
+        set.Add(uci.Substring(0, 2));
+        set.Add(uci.Substring(2, 2));
+        return set;
+    }
+
+    private static string RankFileToSquare(int rank, int file) =>
+        $"{(char)('a' + file)}{8 - rank}";
+
+    private static string GlyphFor(char p) => p switch
+    {
+        'K' => "♔", 'Q' => "♕", 'R' => "♖", 'B' => "♗", 'N' => "♘", 'P' => "♙",
+        'k' => "♚", 'q' => "♛", 'r' => "♜", 'b' => "♝", 'n' => "♞", 'p' => "♟",
+        _ => "",
+    };
+}

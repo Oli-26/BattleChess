@@ -1,0 +1,63 @@
+@page "/settings"
+@using ChessArena.Core.Services
+@inject LadderSettings Ladder
+@rendermode InteractiveServer
+
+<PageTitle>Settings - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Settings</h2>
+    <span class="hint">Ladder loop only. Custom matches always run.</span>
+</div>
+
+<div style="padding: 24px; max-width: 640px;">
+    <div class="panel">
+        <div class="panel-head">
+            Ladder Training
+            <span class="r">
+                @if (Ladder.Enabled)
+                {
+                    <span class="pill green">running</span>
+                }
+                else
+                {
+                    <span class="pill">paused</span>
+                }
+            </span>
+        </div>
+        <div class="panel-body" style="display: flex; flex-direction: column; gap: 16px;">
+            <div class="field">
+                <label>Training</label>
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <button type="button" class="btn @(Ladder.Enabled ? "danger" : "primary")"
+                            @onclick="() => Ladder.Enabled = !Ladder.Enabled">
+                        @(Ladder.Enabled ? "Pause" : "Resume")
+                    </button>
+                    <span class="tag">
+                        @(Ladder.Enabled ? "new ladder matches will keep spawning" : "no new ladder matches until resumed")
+                    </span>
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Delay between matches · <span class="num" style="color: var(--fg);">@Ladder.DelaySeconds s</span></label>
+                <input type="range" min="1" max="60" step="1" value="@Ladder.DelaySeconds"
+                       @oninput="OnSlider"
+                       style="width: 100%;" />
+                <div style="display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--fg-3);">
+                    <span>1 s · hot</span>
+                    <span>30 s</span>
+                    <span>60 s · chill</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private void OnSlider(ChangeEventArgs e)
+    {
+        if (e.Value is string s && int.TryParse(s, out var v))
+            Ladder.DelaySeconds = v;
+    }
+}

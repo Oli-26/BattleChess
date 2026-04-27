@@ -1,0 +1,84 @@
+@page "/leaderboard"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+
+<PageTitle>Ladder - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Ladder</h2>
+    <span class="hint">Elo ranks by skill · compute columns show effort.</span>
+</div>
+
+<div class="ladder-wrap">
+    <table class="ladder">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>bot</th>
+                <th style="text-align: right;">elo</th>
+                <th style="text-align: right;">games</th>
+                <th>w · d · l</th>
+                <th style="text-align: right;">think</th>
+                <th style="text-align: right;">nodes</th>
+                <th style="text-align: right;">elo/Mn</th>
+            </tr>
+        </thead>
+        <tbody>
+            @{ var rank = 1; }
+            @foreach (var b in _bots)
+            {
+                var games = b.Wins + b.Losses + b.Draws;
+                var eloAbove = Math.Max(0, b.Elo - 1000);
+                var mNodes = b.TotalNodes / 1_000_000.0;
+                var eff = mNodes > 0 ? eloAbove / mNodes : (double?)null;
+                <tr onclick="@($"window.location='bots/{b.Id}'")" style="cursor: pointer;">
+                    <td class="rank @(rank <= 3 ? "top" : "")">#@rank</td>
+                    <td>
+                        <div class="name"><a href="@($"bots/{b.Id}")" style="color: var(--fg);">@b.Name</a></div>
+                        <div class="author">@@@b.Owner</div>
+                    </td>
+                    <td class="elo" style="text-align: right;">@b.Elo</td>
+                    <td class="games" style="text-align: right;">@games</td>
+                    <td class="wdl">
+                        <span class="w">@b.Wins</span> ·
+                        <span class="d">@b.Draws</span> ·
+                        <span class="l">@b.Losses</span>
+                    </td>
+                    <td class="num" style="text-align: right; color: var(--fg-2);">@FormatMs(b.TotalThinkMs)</td>
+                    <td class="num" style="text-align: right; color: var(--fg-2);">@FormatNodes(b.TotalNodes)</td>
+                    <td class="num" style="text-align: right;">
+                        @if (eff is double e)
+                        {
+                            <span>@e.ToString("0")</span>
+                        }
+                        else
+                        {
+                            <span class="delta-flat">—</span>
+                        }
+                    </td>
+                </tr>
+                rank++;
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private IReadOnlyList<Bot> _bots = Array.Empty<Bot>();
+
+    protected override void OnInitialized()
+    {
+        _bots = Store.GetLeaderboard();
+    }
+
+    private static string FormatMs(long ms) =>
+        ms >= 60_000 ? $"{ms / 60_000.0:0.#}m" :
+        ms >= 1000 ? $"{ms / 1000.0:0.#}s" :
+        $"{ms}ms";
+
+    private static string FormatNodes(long n) =>
+        n >= 1_000_000 ? $"{n / 1_000_000.0:0.##}M" :
+        n >= 1_000 ? $"{n / 1_000.0:0.#}k" :
+        n.ToString();
+}

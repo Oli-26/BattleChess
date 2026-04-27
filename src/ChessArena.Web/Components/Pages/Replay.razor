@@ -1,0 +1,189 @@
+@page "/matches/{Id:guid}/replay"
+@using ChessArena.Core.Bots
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+@implements IDisposable
+
+<PageTitle>Replay - Arena</PageTitle>
+
+@if (_match is null)
+{
+    <div style="padding: 24px;">
+        <p class="tag">Match not found.</p>
+        <a class="btn ghost" href="matches">← back to history</a>
+    </div>
+}
+else
+{
+    <div class="viewer">
+        <aside class="side">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+                <h3 style="font-family: var(--mono); font-size: 10px; margin: 0; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase;">Replay</h3>
+                <span class="pill" style="margin-left: auto;">@(_ply)/@(_totalPlies)</span>
+            </div>
+            <div class="tag" style="margin-bottom: 16px;">
+                @_match.MoveTimeMs ms / move
+            </div>
+
+            <div class="persona @(_sideToMove == "b" ? "active" : "")">
+                <span class="side-dot b"></span>
+                <div>
+                    <div class="name">@_match.BlackBotName</div>
+                    <div class="sub">black</div>
+                </div>
+            </div>
+            <div style="text-align: center; font-family: var(--mono); font-size: 10px; color: var(--fg-3); margin: 4px 0 6px;">VS</div>
+            <div class="persona @(_sideToMove == "w" ? "active" : "")">
+                <span class="side-dot w"></span>
+                <div>
+                    <div class="name">@_match.WhiteBotName</div>
+                    <div class="sub">white</div>
+                </div>
+            </div>
+
+            <h3 style="font-family: var(--mono); font-size: 10px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase; margin: 20px 0 8px;">Result</h3>
+            <div class="tag">@ResultLabel(_match.Result) · @(_match.TerminationReason ?? "—")</div>
+
+            <h3 style="font-family: var(--mono); font-size: 10px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase; margin: 20px 0 8px;">Export</h3>
+            <a class="btn ghost" href="@($"matches/{_match.Id}.pgn")" style="display: block; text-align: center;">↓ PGN</a>
+        </aside>
+
+        <div class="stage">
+            <div class="board-wrap">
+                <ChessBoard Fen="@_fen" LastMoveUci="@_lastMove" />
+            </div>
+            <div style="border-top: 1px solid var(--line); background: var(--bg-1); padding: 10px 14px;
+                        font-family: var(--mono); font-size: 11px; display: flex; gap: 12px; align-items: center;">
+                <button class="btn ghost" @onclick="GoStart" disabled="@(_ply == 0)" title="start">⏮</button>
+                <button class="btn ghost" @onclick="StepBack" disabled="@(_ply == 0)" title="back">◀</button>
+                <button class="btn primary" @onclick="TogglePlay" title="play / pause">@(_playing ? "⏸" : "▶")</button>
+                <button class="btn ghost" @onclick="StepForward" disabled="@(_ply >= _totalPlies)" title="forward">▶</button>
+                <button class="btn ghost" @onclick="GoEnd" disabled="@(_ply >= _totalPlies)" title="end">⏭</button>
+                <span style="color: var(--fg-3); margin-left: 12px;">speed</span>
+                <select @bind="_speedMs" style="background: var(--bg-2); color: var(--fg); border: 1px solid var(--line); font-family: var(--mono); font-size: 11px; padding: 2px 4px;">
+                    <option value="2000">0.5×</option>
+                    <option value="1000">1×</option>
+                    <option value="500">2×</option>
+                    <option value="250">4×</option>
+                    <option value="100">10×</option>
+                </select>
+                <span style="margin-left: auto; color: var(--fg-3);">last</span>
+                <span class="num">@(_lastMove ?? "—")</span>
+            </div>
+        </div>
+
+        <aside class="side right">
+            <h3 style="font-family: var(--mono); font-size: 10px; margin: 0 0 12px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase;">Moves</h3>
+            <div class="events" style="max-height: calc(100vh - 220px); overflow: auto;">
+                @for (var i = 0; i < _match.Moves.Count; i++)
+                {
+                    var ply = i + 1;
+                    var moveNum = (i / 2) + 1;
+                    var isWhite = (i % 2 == 0);
+                    var uci = _match.Moves[i];
+                    var active = ply == _ply;
+                    var capturedPly = ply;
+                    <div class="ev move @(active ? "flag" : "")" style="cursor: pointer;" @onclick="() => GoTo(capturedPly)">
+                        <span class="t">@(isWhite ? $"{moveNum}." : "  …")</span>
+                        <span class="text"><span class="num">@uci</span></span>
+                    </div>
+                }
+            </div>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Match? _match;
+    private List<string> _fens = new();           // fens[i] = position after i plies
+    private int _ply;                              // current ply index (0..totalPlies)
+    private int _totalPlies;
+    private string _fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    private string? _lastMove;
+    private string _sideToMove = "w";
+    private bool _playing;
+    private int _speedMs = 1000;
+    private System.Threading.Timer? _timer;
+
+    protected override void OnInitialized()
+    {
+        _match = Store.GetMatch(Id);
+        if (_match is null) return;
+        BuildFens();
+        SeekTo(0);
+    }
+
+    // Pre-computes FEN at every ply so seeking is O(1).
+    private void BuildFens()
+    {
+        _fens.Clear();
+        var board = new Chess.ChessBoard();
+        _fens.Add(board.ToFen());
+        foreach (var uci in _match!.Moves)
+        {
+            var legal = UciConvert.Resolve(board, uci);
+            if (legal is null) break; // corrupt move; stop replaying
+            board.Move(legal);
+            _fens.Add(board.ToFen());
+        }
+        _totalPlies = _fens.Count - 1;
+    }
+
+    private void SeekTo(int ply)
+    {
+        ply = Math.Clamp(ply, 0, _totalPlies);
+        _ply = ply;
+        _fen = _fens[ply];
+        _lastMove = ply > 0 ? _match!.Moves[ply - 1] : null;
+        var parts = _fen.Split(' ');
+        _sideToMove = parts.Length > 1 ? parts[1] : "w";
+    }
+
+    private void GoStart() { Pause(); SeekTo(0); }
+    private void GoEnd() { Pause(); SeekTo(_totalPlies); }
+    private void StepBack() { Pause(); SeekTo(_ply - 1); }
+    private void StepForward() => SeekTo(_ply + 1);
+    private void GoTo(int ply) { Pause(); SeekTo(ply); }
+
+    private void TogglePlay()
+    {
+        if (_playing) { Pause(); return; }
+        if (_ply >= _totalPlies) SeekTo(0);
+        _playing = true;
+        _timer = new System.Threading.Timer(Tick, null, _speedMs, _speedMs);
+    }
+
+    private void Pause()
+    {
+        _playing = false;
+        _timer?.Dispose();
+        _timer = null;
+    }
+
+    private void Tick(object? _)
+    {
+        if (!_playing) return;
+        InvokeAsync(() =>
+        {
+            if (_ply >= _totalPlies) { Pause(); StateHasChanged(); return; }
+            SeekTo(_ply + 1);
+            StateHasChanged();
+        });
+    }
+
+    private static string ResultLabel(MatchResult r) => r switch
+    {
+        MatchResult.WhiteWin => "1-0",
+        MatchResult.BlackWin => "0-1",
+        MatchResult.Draw => "½-½",
+        MatchResult.Pending => "in progress",
+        _ => "*",
+    };
+
+    public void Dispose() => _timer?.Dispose();
+}

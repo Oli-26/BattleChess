@@ -1,0 +1,254 @@
+@page "/matches/{Id:guid}/live"
+@page "/matches/live"
+@using ChessArena.Core.Arena
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@using Microsoft.AspNetCore.SignalR.Client
+@inject IArenaStore Store
+@inject NavigationManager Nav
+@inject ILogger<LiveMatch> Log
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+
+<PageTitle>Live - Arena</PageTitle>
+
+<div class="viewer">
+    <aside class="side">
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+            <h3 style="font-family: var(--mono); font-size: 10px; margin: 0; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase;">Match</h3>
+            <span class="pill red" style="margin-left: auto;">
+                <span class="dot" style="width: 5px; height: 5px; border-radius: 50%; background: var(--red); display: inline-block;"></span>
+                LIVE
+            </span>
+        </div>
+        <div class="tag" style="margin-bottom: 16px;">
+            @(_match is null ? "waiting…" : $"{_match.MoveTimeMs} ms / move")
+        </div>
+
+        <div class="persona @(_sideToMove == "b" ? "active" : "")">
+            <span class="side-dot b"></span>
+            <div>
+                <div class="name">@(_match?.BlackBotName ?? "—")</div>
+                <div class="sub">black</div>
+            </div>
+            <span class="clock">@(_sideToMove == "b" ? "…" : "—")</span>
+        </div>
+
+        <div style="text-align: center; font-family: var(--mono); font-size: 10px; color: var(--fg-3); margin: 4px 0 6px;">VS</div>
+
+        <div class="persona @(_sideToMove == "w" ? "active" : "")">
+            <span class="side-dot w"></span>
+            <div>
+                <div class="name">@(_match?.WhiteBotName ?? "—")</div>
+                <div class="sub">white</div>
+            </div>
+            <span class="clock">@(_sideToMove == "w" ? "…" : "—")</span>
+        </div>
+
+        <h3 style="font-family: var(--mono); font-size: 10px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase; margin: 20px 0 8px;">Head-to-Head</h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; font-family: var(--mono);">
+            <div style="text-align: center; padding: 6px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-sm);">
+                <div style="font-size: 9px; color: var(--fg-3);">white</div>
+                <div class="num" style="font-size: 16px; color: var(--green);">@_h2h.WhiteWins</div>
+            </div>
+            <div style="text-align: center; padding: 6px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-sm);">
+                <div style="font-size: 9px; color: var(--fg-3);">draws</div>
+                <div class="num" style="font-size: 16px; color: var(--fg-2);">@_h2h.Draws</div>
+            </div>
+            <div style="text-align: center; padding: 6px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-sm);">
+                <div style="font-size: 9px; color: var(--fg-3);">black</div>
+                <div class="num" style="font-size: 16px; color: var(--red);">@_h2h.BlackWins</div>
+            </div>
+        </div>
+    </aside>
+
+    <div class="stage">
+        <div class="board-wrap">
+            <ChessBoard Fen="@_fen" LastMoveUci="@_lastMove" />
+        </div>
+        <div style="border-top: 1px solid var(--line); background: var(--bg-1); padding: 10px 14px;
+                    font-family: var(--mono); font-size: 11px; display: flex; gap: 16px;">
+            <div><span style="color: var(--fg-3);">ply</span> <span class="num">@_ply</span></div>
+            <div><span style="color: var(--fg-3);">last</span> <span class="num">@(_lastMove ?? "—")</span></div>
+            @if (_isFinal)
+            {
+                <div style="margin-left: auto; color: var(--amber);">@_result</div>
+            }
+            else
+            {
+                <div style="margin-left: auto; color: var(--fg-3);">@_state</div>
+            }
+        </div>
+    </div>
+
+    <aside class="side right">
+        <h3 style="font-family: var(--mono); font-size: 10px; margin: 0 0 12px; color: var(--fg-3); letter-spacing: 0.08em; text-transform: uppercase;">Move Stream</h3>
+        <div class="events">
+            @foreach (var ev in _events.TakeLast(40).Reverse())
+            {
+                <div class="ev @ev.Kind">
+                    <span class="t">@ev.Tick</span>
+                    <span class="text">
+                        @if (!string.IsNullOrEmpty(ev.Bot))
+                        {
+                            <span class="bot">[@ev.Bot]</span>
+                            <text>&nbsp;</text>
+                        }
+                        @ev.Text
+                    </span>
+                </div>
+            }
+        </div>
+    </aside>
+</div>
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+
+    private HubConnection? _hub;
+    private Match? _match;
+    private string _fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    private string? _lastMove;
+    private int _ply;
+    private bool _isFinal;
+    private string? _result;
+    private string _state = "connecting…";
+    private string? _sideToMove = "w";
+    private string? _subscribedMatchId;
+    private readonly CancellationTokenSource _cts = new();
+    private bool _disposed;
+    private List<LogEvent> _events = new();
+    private H2H _h2h;
+
+    private record LogEvent(string Tick, string Kind, string? Bot, string Text);
+    private record struct H2H(int WhiteWins, int BlackWins, int Draws);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _hub = new HubConnectionBuilder()
+                .WithUrl(Nav.ToAbsoluteUri("/hubs/match"))
+                .WithAutomaticReconnect()
+                .Build();
+
+            _hub.On<LiveMatchFrame>("Frame", OnFrame);
+
+            await _hub.StartAsync(_cts.Token);
+            _state = "connected";
+
+            if (Id is Guid specific)
+            {
+                _subscribedMatchId = specific.ToString();
+                _match = Store.GetMatch(specific);
+                ComputeH2H();
+                await _hub.SendAsync("Subscribe", _subscribedMatchId, _cts.Token);
+            }
+            // No explicit Id → we still receive broadcasts because the server
+            // sends every frame to Clients.All. OnFrame will latch onto the
+            // first match it sees.
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "LiveMatch init failed");
+            _state = $"error: {ex.GetType().Name}";
+            await SafeStateHasChanged();
+        }
+    }
+
+    private async Task OnFrame(LiveMatchFrame frame)
+    {
+        if (_disposed) return;
+
+        // When no specific match was requested, latch onto the first frame
+        // seen and release the binding a few seconds after that match ends
+        // so the next live game auto-replaces the view.
+        if (_subscribedMatchId is null)
+        {
+            _subscribedMatchId = frame.MatchId;
+            if (Guid.TryParse(frame.MatchId, out var g))
+            {
+                _match = Store.GetMatch(g);
+                ComputeH2H();
+            }
+        }
+        if (frame.MatchId != _subscribedMatchId) return;
+
+        _fen = frame.Fen;
+        _lastMove = frame.LastMoveUci;
+        _ply = frame.Ply;
+        _isFinal = frame.IsFinal;
+        _result = frame.Result;
+        _sideToMove = frame.Fen.Split(' ').Length > 1 ? frame.Fen.Split(' ')[1] : "w";
+
+        if (frame.LastMoveUci is not null)
+        {
+            _events.Add(new LogEvent(
+                Tick: $"#{frame.Ply:D3}",
+                Kind: "move",
+                Bot: frame.Ply % 2 == 1 ? _match?.WhiteBotName : _match?.BlackBotName,
+                Text: frame.LastMoveUci));
+        }
+        if (frame.IsFinal)
+        {
+            _events.Add(new LogEvent($"#{frame.Ply:D3}", "flag", null, $"final — {frame.Result}"));
+
+            // When we were following "any live match", release the binding
+            // after 4 seconds so the next game auto-takes over.
+            if (Id is null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(4));
+                    if (_disposed) return;
+                    _subscribedMatchId = null;
+                    _isFinal = false;
+                    _result = null;
+                    await SafeStateHasChanged();
+                });
+            }
+        }
+
+        await SafeStateHasChanged();
+    }
+
+    private void ComputeH2H()
+    {
+        if (_match is null) { _h2h = default; return; }
+        var wId = _match.WhiteBotId;
+        var bId = _match.BlackBotId;
+        var games = Store.GetMatches().Where(m =>
+            (m.WhiteBotId == wId && m.BlackBotId == bId) ||
+            (m.WhiteBotId == bId && m.BlackBotId == wId));
+        var h = new H2H();
+        foreach (var g in games)
+        {
+            if (g.Result == MatchResult.Draw) h.Draws++;
+            else if (g.Result == MatchResult.WhiteWin && g.WhiteBotId == wId) h.WhiteWins++;
+            else if (g.Result == MatchResult.BlackWin && g.BlackBotId == wId) h.WhiteWins++;
+            else if (g.Result is MatchResult.WhiteWin or MatchResult.BlackWin) h.BlackWins++;
+        }
+        _h2h = h;
+    }
+
+    private async Task SafeStateHasChanged()
+    {
+        if (_disposed) return;
+        try { await InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try { _cts.Cancel(); } catch { }
+        if (_hub is not null)
+        {
+            try { if (_subscribedMatchId is not null) await _hub.SendAsync("Unsubscribe", _subscribedMatchId); } catch { }
+            try { await _hub.DisposeAsync(); } catch { }
+        }
+        _cts.Dispose();
+    }
+}

@@ -1,0 +1,52 @@
+# Build output
+bin/
+obj/
+out/
+*.dll
+*.exe
+*.pdb
+
+# .NET / Visual Studio
+.vs/
+*.user
+*.suo
+*.userprefs
+*.cache
+project.lock.json
+.vscode/
+*.swp
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+dist/
+build/
+.next/
+.nuxt/
+.parcel-cache/
+.turbo/
+coverage/
+
+# Rider / IntelliJ
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+.env.local
+.env.*.local
+*.pfx
+
+# DB / artifacts
+*.db
+*.db-shm
+*.db-wal
+*.log

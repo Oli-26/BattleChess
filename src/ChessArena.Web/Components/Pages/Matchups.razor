@@ -1,0 +1,219 @@
+@page "/matchups"
+@using ChessArena.Core.Models
+@using ChessArena.Core.Services
+@inject IArenaStore Store
+
+<PageTitle>Score Matrix - Arena</PageTitle>
+
+<div class="matrix-head">
+    <h2>Bot × Bot · Head-to-Head</h2>
+    <span class="hint">Row bot's score vs column bot — across both colours.</span>
+    <div class="seg" style="margin-left: auto;">
+        <button class="@(_style == "heatmap" ? "on" : "")" @onclick='() => _style = "heatmap"'>heatmap</button>
+        <button class="@(_style == "numbers" ? "on" : "")" @onclick='() => _style = "numbers"'>numbers</button>
+        <button class="@(_style == "wdl" ? "on" : "")" @onclick='() => _style = "wdl"'>w/l</button>
+    </div>
+</div>
+
+<div class="matrix-wrap">
+    <div class="matrix-pane">
+        <div class="matrix-inner">
+            @if (_bots.Count < 2)
+            {
+                <p class="tag" style="padding: 16px;">Not enough bots.</p>
+            }
+            else
+            {
+                <table class="matrix-grid">
+                    <thead>
+                        <tr>
+                            <th class="corner"></th>
+                            @foreach (var c in _bots)
+                            {
+                                <th class="col-lbl"><div>@c.Name</div></th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ var ri = 0; }
+                        @foreach (var row in _bots)
+                        {
+                            var rowIdx = ri;
+                            <tr>
+                                <td class="row-lbl">
+                                    <span class="rk">#@(rowIdx + 1)</span>@row.Name
+                                </td>
+                                @{ var ci = 0; }
+                                @foreach (var col in _bots)
+                                {
+                                    var colIdx = ci;
+                                    if (rowIdx == colIdx)
+                                    {
+                                        <td><div class="cell diag"></div></td>
+                                    }
+                                    else
+                                    {
+                                        var cell = _stats[(row.Id, col.Id)];
+                                        var games = cell.Wins + cell.Losses + cell.Draws;
+                                        if (games == 0)
+                                        {
+                                            <td><div class="cell empty" title="not played">·</div></td>
+                                        }
+                                        else
+                                        {
+                                            var score = (cell.Wins + 0.5 * cell.Draws) / games;
+                                            <td>
+                                                <div class="cell" style="@CellStyle(_style, score, games, cell)">
+                                                    @CellContent(_style, score, games, cell)
+                                                </div>
+                                            </td>
+                                        }
+                                    }
+                                    ci++;
+                                }
+                            </tr>
+                            ri++;
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+
+    <aside class="matrix-side">
+        <h3>Summary</h3>
+        <div class="cell-preview">
+            <div class="pair">Top bot vs field</div>
+            @if (_bots.Count > 0)
+            {
+                var top = _bots[0];
+                var total = _totals[top.Id];
+                var totalGames = total.Wins + total.Losses + total.Draws;
+                var winRate = totalGames == 0 ? 0.5 : (total.Wins + 0.5 * total.Draws) / totalGames;
+                <div class="score" style="@ScoreColorStyle(winRate)">@((winRate * 100).ToString("0"))%</div>
+                <div class="note">@total.Wins · @total.Draws · @total.Losses over @totalGames games</div>
+            }
+        </div>
+
+        <h3>Ratings</h3>
+        <div style="display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-family: var(--mono); font-size: 11px;">
+            @foreach (var (b, i) in _bots.Take(10).Select((b, i) => (b, i)))
+            {
+                <span style="color: var(--fg-1);">#@(i + 1) @b.Name</span>
+                <span class="num" style="color: var(--fg);">@b.Elo</span>
+            }
+        </div>
+
+        <h3>Legend</h3>
+        <div class="legend">
+            @if (_style == "heatmap")
+            {
+                <span><span class="swatch" style="background: @(ScoreBg(0.1));"></span>loss</span>
+                <span><span class="swatch" style="background: @(ScoreBg(0.5));"></span>even</span>
+                <span><span class="swatch" style="background: @(ScoreBg(0.9));"></span>win</span>
+            }
+            else if (_style == "numbers")
+            {
+                <span>+1.0 = sweep · 0 = even · -1.0 = swept</span>
+            }
+            else
+            {
+                <span>W / L counts; colour by score delta</span>
+            }
+        </div>
+    </aside>
+</div>
+
+@code {
+    private IReadOnlyList<Bot> _bots = Array.Empty<Bot>();
+    private Dictionary<(Guid row, Guid col), Tally> _stats = new();
+    private Dictionary<Guid, Tally> _totals = new();
+    private string _style = "heatmap";
+
+    protected override void OnInitialized()
+    {
+        _bots = Store.GetLeaderboard();
+        foreach (var a in _bots)
+        {
+            _totals[a.Id] = new Tally();
+            foreach (var b in _bots)
+                if (a.Id != b.Id)
+                    _stats[(a.Id, b.Id)] = new Tally();
+        }
+
+        foreach (var m in Store.GetMatches())
+        {
+            if (m.Result == MatchResult.Pending || m.Result == MatchResult.Aborted) continue;
+            var w = m.WhiteBotId;
+            var b = m.BlackBotId;
+            if (!_stats.ContainsKey((w, b)) || !_stats.ContainsKey((b, w))) continue;
+
+            switch (m.Result)
+            {
+                case MatchResult.WhiteWin:
+                    _stats[(w, b)].Wins++;
+                    _stats[(b, w)].Losses++;
+                    _totals[w].Wins++;
+                    _totals[b].Losses++;
+                    break;
+                case MatchResult.BlackWin:
+                    _stats[(b, w)].Wins++;
+                    _stats[(w, b)].Losses++;
+                    _totals[b].Wins++;
+                    _totals[w].Losses++;
+                    break;
+                case MatchResult.Draw:
+                    _stats[(w, b)].Draws++;
+                    _stats[(b, w)].Draws++;
+                    _totals[w].Draws++;
+                    _totals[b].Draws++;
+                    break;
+            }
+        }
+    }
+
+    private static string CellStyle(string style, double score, int games, Tally cell) =>
+        style == "heatmap" ? $"background: {ScoreBg(score)}; color: {(score > 0.55 ? "#071d11" : score < 0.45 ? "#fff" : "var(--fg-1)")};" : "";
+
+    private static RenderFragment CellContent(string style, double score, int games, Tally cell) => builder =>
+    {
+        if (style == "heatmap")
+        {
+            builder.AddContent(0, ((int)(score * 100)).ToString());
+        }
+        else if (style == "numbers")
+        {
+            var d = (score - 0.5) * 2;
+            var color = d > 0.05 ? "var(--green)" : d < -0.05 ? "var(--red)" : "var(--fg-2)";
+            builder.OpenElement(1, "span");
+            builder.AddAttribute(2, "style", $"color: {color};");
+            builder.AddContent(3, d.ToString("+0.0;-0.0;0.0"));
+            builder.CloseElement();
+        }
+        else
+        {
+            var d = score - 0.5;
+            var color = d > 0.05 ? "var(--green)" : d < -0.05 ? "var(--red)" : "var(--fg-2)";
+            builder.OpenElement(1, "span");
+            builder.AddAttribute(2, "style", $"color: {color};");
+            builder.AddContent(3, $"{cell.Wins}/{cell.Losses}");
+            builder.CloseElement();
+        }
+    };
+
+    private static string ScoreBg(double score)
+    {
+        var t = Math.Clamp(score, 0.0, 1.0);
+        var h = 25 + (145 - 25) * t;
+        var c = 0.08 + 0.12 * Math.Abs(t - 0.5) * 2;
+        var l = 0.32 + 0.22 * Math.Abs(t - 0.5) * 2;
+        return $"oklch({l:0.000} {c:0.000} {h:0.0})";
+    }
+
+    private static string ScoreColorStyle(double score) =>
+        score > 0.55 ? "color: var(--green);"
+        : score < 0.45 ? "color: var(--red);"
+        : "color: var(--fg-1);";
+
+    private class Tally { public int Wins, Losses, Draws; }
+}
